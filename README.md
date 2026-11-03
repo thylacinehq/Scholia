@@ -27,7 +27,9 @@ An AI-native academic communication OS: workspaces, channels and threads for stu
 
 ## Status
 
-Planning, no code on `main`.
+Planning on `main`. The code base is the Pulse messaging platform (Node, Express, React, Postgres with pgvector, Redis), imported on branch `base/pulse` as the chat layer. Pulse's own docs are in `docs/pulse/`. Its database dump holds real user data and is kept out of git in `.local/`.
+
+Product pain is unproven: see the evidence review before building on top of it.
 
 An earlier class-stream prototype (forward a notice, get a card, reminder) is parked on the local branch `archive/class-stream-prototype`. It holds a Solid PWA, a Cloudflare worker with 46 tests and a labelled corpus of 41 KTU notices. It is not pushed.
 

@@ -1,0 +1,11 @@
+# secrets and real data: never commit
+.env
+.env.*
+!.env.example
+.local/
+backend/uploads/*
+!backend/uploads/.gitkeep
+node_modules/
+dist/
+coverage/
+*.sql
