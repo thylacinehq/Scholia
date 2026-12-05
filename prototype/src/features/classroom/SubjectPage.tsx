@@ -1,0 +1,306 @@
+import { useEffect, useRef, useState } from 'react';
+import { Link, Navigate, useLocation, useParams } from 'react-router-dom';
+import clsx from 'clsx';
+import { examPortion, practiceCards } from '../../data/seed-student';
+import { daysUntil, notesOf, marginOf, markFor, modulesOf, nextExam, nodesById, peopleById, useApp, type Layer } from '../../data/store';
+import type { ID } from '../../data/types';
+import { HatchBars, PageHeader, Pill } from '../../ui/Bento';
+import { Tile } from '../home/HomePage';
+import { Notch } from '../../ui/Notch';
+import { Tick, STATE_LABEL } from '../../ui/ModuleTicks';
+import { LayerTabs, MarginBody, keptAt, marginCounts, type Scope } from '../margin/Margin';
+import { ScopeSwitch } from '../sheets/SheetHost';
+import { TEACHER } from './ClassroomPage';
+
+const LG = '(min-width: 1024px)';
+const useWide = () => {
+  const [wide, setWide] = useState(() => window.matchMedia(LG).matches);
+  useEffect(() => {
+    const mq = window.matchMedia(LG);
+    const on = () => setWide(mq.matches);
+    mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  }, []);
+  return wide;
+};
+
+/**
+ * One subject: the syllabus as a page of modules, each prefilled from the KTU scheme so it is
+ * never blank. On laptop the margin is a real column that follows the module in view; on phone
+ * the notch opens it as a sheet.
+ */
+export function SubjectPage() {
+  const { subjectId = '' } = useParams();
+  const { hash } = useLocation();
+  const subj = nodesById.get(subjectId);
+  const wide = useWide();
+  const progress = useApp((s) => s.progress);
+  const openSheet = useApp((s) => s.openSheet);
+  const localDoubts = useApp((s) => s.doubts);
+  const [scope, setScope] = useState<Scope>('class');
+  const [layer, setLayer] = useState<Layer>('kept');
+  const mods = subj ? modulesOf(subj.id) : [];
+  const [active, setActive] = useState<ID | undefined>(hash ? hash.slice(1) : mods[0]?.id);
+  const refs = useRef<Record<string, HTMLElement | null>>({});
+  const pinned = useRef(false);
+
+  // Arriving with #daa-m3: scroll that module into view and make it the margin's module.
+  useEffect(() => {
+    const id = hash.slice(1);
+    if (id && refs.current[id]) {
+      pinned.current = true;
+      setActive(id);
+      refs.current[id]!.scrollIntoView({ block: 'start' });
+      window.setTimeout(() => {
+        pinned.current = false;
+      }, 400);
+    }
+  }, [hash, subjectId]);
+
+  // The margin follows the module nearest the top of the reading area.
+  useEffect(() => {
+    if (!wide) return;
+    const root = document.getElementById('main');
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (pinned.current) return;
+        const top = entries.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0];
+        if (top) setActive(top.target.id);
+      },
+      { root, rootMargin: '-15% 0px -55% 0px' },
+    );
+    Object.values(refs.current).forEach((el) => el && io.observe(el));
+    return () => io.disconnect();
+  }, [wide, subjectId]);
+
+  if (!subj || subj.kind !== 'subject') return <Navigate to="/classroom" replace />;
+
+  const teacher = TEACHER[subj.id] ? peopleById.get(TEACHER[subj.id]) : undefined;
+  const mark = markFor(subj.id);
+  const notes = notesOf(subj.id);
+  const exam = nextExam();
+  const weakest = mods.find((m) => progress[m.id]?.state === 'shaky' && examPortion.series2.includes(m.id));
+  const weakCards = weakest ? practiceCards.filter((c) => c.nodeId === weakest.id).length : 0;
+  const portionMods = mods.filter((m) => examPortion.series2.includes(m.id)).map((m) => m.code?.replace('M', ''));
+  const activeNode = active ? nodesById.get(active) : undefined;
+  const am = active ? marginOf(active) : undefined;
+  const activeLocal = localDoubts.filter((d) => d.nodeId === active).length;
+
+  const openMargin = (id: ID, l: Layer = 'kept') => {
+    if (wide) {
+      pinned.current = true;
+      setActive(id);
+      setLayer(l);
+      window.setTimeout(() => {
+        pinned.current = false;
+      }, 400);
+    } else openSheet({ kind: 'margin', nodeId: id, layer: l });
+  };
+
+  // From the readiness chart: bring that module into view and make it the margin's module.
+  const jump = (id: ID) => {
+    pinned.current = true;
+    setActive(id);
+    refs.current[id]?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    window.setTimeout(() => {
+      pinned.current = false;
+    }, 700);
+  };
+
+  return (
+    <div className="mx-auto w-full max-w-[1180px] px-4 pb-14 pt-5 lg:px-7 lg:pt-7">
+      <PageHeader
+        title={subj.name}
+        sub={
+          <>
+            <Link to="/classroom" className="hover:text-ink">PCE / S5 CSE B</Link> / {subj.code} ·{' '}
+            {teacher ? teacher.name : 'Teacher not on Scholia yet'}
+          </>
+        }
+        pill={
+          <Pill tone={exam ? 'copper' : 'none'}>
+            {exam ? `Series 2 in ${daysUntil(exam.starts)} days` : 'No exam scheduled'}
+          </Pill>
+        }
+      />
+
+      {weakest && (
+        <div className="mt-4 flex flex-wrap items-center gap-3 rounded-tile border border-rule bg-sheet py-4 pl-4 pr-5 [box-shadow:inset_3px_0_0_var(--copper)]">
+          <span className="min-w-0 flex-1 text-[14px]">
+            <b className="font-semibold">{weakest.code} {weakest.name}</b> is shaky
+            <span className="text-ink-2"> · in Series 2, {exam ? daysUntil(exam.starts) : ''} days away</span>
+          </span>
+          {weakCards > 0 ? (
+            <Link to={`/practice/${weakest.id}`} className="btn btn-primary">
+              Practise {weakCards} cards
+            </Link>
+          ) : (
+            <button onClick={() => openSheet({ kind: 'ask', nodeId: weakest.id })} className="btn btn-primary">
+              Ask about it
+            </button>
+          )}
+        </div>
+      )}
+
+      <div className="mt-5 grid gap-3.5 lg:grid-cols-3 lg:items-start">
+        <Tile
+          className="lg:col-span-2"
+          title="Readiness by module"
+          action={<span className="text-[12.5px] text-ink-3">Right answers. Tap a module</span>}
+        >
+          <div className="mt-3">
+            <HatchBars
+              height={170}
+              axis={[100, 50, 0]}
+              bars={mods.map((m) => {
+                const p = progress[m.id];
+                const v = p && p.right + p.wrong ? Math.round((p.right / (p.right + p.wrong)) * 100) : 0;
+                const st = p?.state ?? 'untouched';
+                return {
+                  key: m.id,
+                  label: [m.code ?? '', STATE_LABEL[st]] as [string, string],
+                  value: v,
+                  top: `${v}%`,
+                  tone: st === 'solid' ? ('on' as const) : st === 'shaky' ? ('warn' as const) : st === 'due' ? ('ghost' as const) : ('none' as const),
+                  selected: m.id === active,
+                  title: `${m.code} ${m.name}: ${v}% right, ${STATE_LABEL[st]}`,
+                  onClick: () => jump(m.id),
+                };
+              })}
+            />
+          </div>
+        </Tile>
+        <Tile title="Series 1">
+          <div className="mt-2 flex items-end gap-3">
+            <span className="text-[44px] font-semibold leading-none tracking-[-0.03em]">{mark ? mark.got : '-'}</span>
+            <span className="pb-1 text-[13px] text-ink-2">out of {mark?.max ?? 50}</span>
+          </div>
+          <div className="mt-auto flex items-center gap-3 rounded-full border border-rule bg-paper px-3.5 py-2 [margin-top:1rem]">
+            <span className="shrink-0 text-[12px] text-ink-2">Notes</span>
+            <span className="flex-1 font-mono text-[12px] text-ink">
+              {notes.files.length} file{notes.files.length === 1 ? "" : "s"} · {notes.pages} pages
+            </span>
+            <span className="text-[12px] text-ink-2">{notes.covered.size}/{modulesOf(subj.id).length} modules</span>
+          </div>
+          {exam && (
+            <div className="mt-2.5 flex items-center gap-3 rounded-[16px] border border-rule bg-paper px-3.5 py-2.5">
+              <span className="text-[26px] font-semibold leading-none">{daysUntil(exam.starts)}</span>
+              <span className="text-[12.5px] leading-tight text-ink-2">
+                days to {exam.name}
+                <br />
+                Modules {portionMods.join(', ')} in the portion
+              </span>
+            </div>
+          )}
+        </Tile>
+      </div>
+
+      <div className="mt-3.5 grid gap-3.5 lg:grid-cols-[minmax(0,1fr)_minmax(20rem,25rem)]">
+        {/* ---------- the page ---------- */}
+        <article className="min-w-0">
+          <ol className="space-y-3">
+            {mods.map((mod) => {
+              const p = progress[mod.id];
+              const st = p?.state ?? 'untouched';
+              const c = marginCounts(mod.id, scope, localDoubts.filter((d) => d.nodeId === mod.id).length);
+              const inExam = examPortion.series2.includes(mod.id);
+              const cards = practiceCards.filter((x) => x.nodeId === mod.id).length;
+              const isActive = wide && active === mod.id;
+              const empty = !c.due && !c.kept && !c.doubts;
+              const right = p && p.right + p.wrong ? Math.round((p.right / (p.right + p.wrong)) * 100) : 0;
+              const pages = notesOf(subj.id).files.filter((f) => f.nodeId === mod.id).reduce((n, f) => n + (f.pages ?? 1), 0);
+              return (
+                <li
+                  key={mod.id}
+                  id={mod.id}
+                  ref={(el) => {
+                    refs.current[mod.id] = el;
+                  }}
+                  className={clsx('relative scroll-mt-6 rounded-tile border bg-sheet p-6 transition-colors', isActive ? 'border-ink-2' : 'border-rule')}
+                >
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <span className="label-caps text-ink-3">Module {mod.code?.replace('M', '')}</span>
+                    <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-ink-2">
+                      <Tick state={st} size="sm" />
+                      {STATE_LABEL[st]}
+                    </span>
+                    {inExam && <span className="text-[12px] text-ink-2">in Series 2</span>}
+                  </div>
+                  <h2 className="mt-1.5 text-[clamp(1.15rem,1.05rem+0.5vw,1.35rem)] font-semibold leading-tight tracking-[-0.01em]">
+                    {mod.name}
+                  </h2>
+                  {mod.topics && (
+                    <p className="mt-2 text-[14.5px] leading-relaxed text-ink-2">{mod.topics.join(' · ')}</p>
+                  )}
+                  <div className="mt-4 flex items-center gap-3">
+                    <span className="h-2 flex-1 overflow-hidden rounded-full bg-sunk" role="img" aria-label={`${right}% right`}>
+                      <span
+                        className={clsx('block h-full rounded-full', st === 'solid' ? 'bg-verdigris' : st === 'shaky' ? 'bg-copper' : st === 'due' ? 'bg-verdigris/60' : 'bg-rule')}
+                        style={{ width: `${Math.max(right, 2)}%` }}
+                      />
+                    </span>
+                    <span className="shrink-0 font-mono text-[12px] text-ink-2">
+                      {right}% right · {pages}p notes · {c.kept} kept · {c.doubts} doubts
+                    </span>
+                  </div>
+
+                  <div className="mt-4 flex flex-wrap items-center gap-x-2 gap-y-2">
+                    {empty ? null : (
+                      <Notch {...c} active={isActive} onOpen={() => openMargin(mod.id, c.due ? 'dated' : c.kept ? 'kept' : 'doubts')} />
+                    )}
+                    <span className="flex-1" />
+                    <span className="flex gap-2">
+                    {cards > 0 && (
+                      <Link
+                        to={`/practice/${mod.id}`}
+                        className="btn btn-primary"
+                      >
+                        Practise · {cards} cards
+                      </Link>
+                    )}
+                    <button
+                      onClick={() => openSheet({ kind: 'ask', nodeId: mod.id })}
+                      className="btn btn-secondary"
+                    >
+                      {empty ? 'Ask the first question' : 'Ask'}
+                    </button>
+                    </span>
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
+        </article>
+
+        {/* ---------- the margin (laptop) ---------- */}
+        <aside aria-label="Margin" className="hidden lg:block">
+          <div className="sticky top-6 min-h-[calc(100dvh-3rem)] rounded-tile border border-rule bg-sheet p-5">
+            {activeNode && am && (
+              <div key={activeNode.id} className="anim-appear">
+                <p className="text-[12px] text-copper-ink">
+                  Margin · Module {activeNode.code?.replace('M', '')}
+                </p>
+                <h2 className="mt-0.5 text-[15px] font-semibold leading-snug">{activeNode.name}</h2>
+                <div className="mt-3 space-y-2.5">
+                  <LayerTabs
+                    value={layer}
+                    onChange={setLayer}
+                    counts={{
+                      dated: am.dated.length + am.files.length,
+                      kept: keptAt(am.kept, scope).length,
+                      doubts: am.doubts.length + activeLocal,
+                    }}
+                  />
+                  {layer === 'kept' && <ScopeSwitch value={scope} onChange={setScope} />}
+                </div>
+                <div className="mt-1 max-h-[calc(100dvh-13rem)] overflow-y-auto pr-1">
+                  <MarginBody nodeId={activeNode.id} layer={layer} scope={scope} />
+                </div>
+              </div>
+            )}
+          </div>
+        </aside>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,665 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import clsx from 'clsx';
+import { formatDistanceToNowStrict } from 'date-fns';
+import { arrivals, files, inCircle, pageTags, type Circle, type PageTag } from '../../data/seed-notes';
+import { examPortion } from '../../data/seed-student';
+import { institutionsById, modulesOf, nodesById, peopleById, subjectOf, subjects, useApp } from '../../data/store';
+import type { Resource } from '../../data/types';
+import { PageHeader, Pill } from '../../ui/Bento';
+import { Icon } from '../../ui/Icon';
+import { SourceTag } from '../../ui/SourceTag';
+import { Tick } from '../../ui/ModuleTicks';
+import { Segmented, Tile } from '../home/HomePage';
+
+/**
+ * Notes: one place for every file the class gets. Each file is read on arrival and its pages are
+ * placed on the syllabus tree, so a topic opens at the right page. The circle switch widens the
+ * search: your class, your college, then every KTU college (student notes and papers only).
+ */
+
+export const CIRCLES: { id: Circle; label: string }[] = [
+  { id: 'class', label: 'Your class' },
+  { id: 'college', label: 'Your college' },
+  { id: 'ktu', label: 'All KTU' },
+];
+
+const where = (t: PageTag) => `${subjectOf(t.nodeId)?.code} ${nodesById.get(t.nodeId)?.code}`;
+const pagesText = (t: PageTag) => (t.from === t.to ? `p ${t.from}` : `p ${t.from}-${t.to}`);
+
+export function useNotesFilter() {
+  const [params, setParams] = useSearchParams();
+  const circle = (params.get('in') as Circle) || 'class';
+  const node = params.get('node') ?? undefined;
+  const topic = params.get('topic') ?? undefined;
+  const set = (next: { in?: Circle; node?: string | null; topic?: string | null }) => {
+    const p = new URLSearchParams(params);
+    for (const [k, v] of Object.entries(next)) {
+      if (v === null || v === undefined) p.delete(k);
+      else p.set(k, v);
+    }
+    setParams(p, { replace: true });
+  };
+  return { circle, node, topic, set };
+}
+
+/** Files and the page ranges that match the current tree selection. */
+export function matching(circle: Circle, node?: string, topic?: string) {
+  return files
+    .filter((f) => inCircle(f, circle))
+    .map((f) => {
+      const tags = (pageTags[f.id] ?? []).filter(
+        (t) => !node || t.nodeId === node || nodesById.get(t.nodeId)?.parentId === node,
+      ).filter((t) => !topic || t.topic === topic);
+      return { f, tags };
+    })
+    .filter((x) => (!node && !topic) || x.tags.length > 0);
+}
+
+export function NotesPage() {
+  const { fileId } = useParams();
+  return fileId ? <Viewer fileId={fileId} /> : <Library />;
+}
+
+// ---------- Library ----------
+
+function Library() {
+  const { circle, node, topic, set } = useNotesFilter();
+  const [q, setQ] = useState('');
+  const list = useMemo(() => {
+    const base = matching(circle, node, topic);
+    const needle = q.trim().toLowerCase();
+    if (!needle) return base;
+    return base.filter(({ f, tags }) => [f.title, f.excerpt, ...tags.map((t) => t.topic ?? '')].join(' ').toLowerCase().includes(needle));
+  }, [circle, node, topic, q]);
+  const all = files.filter((f) => inCircle(f, circle));
+  const pages = all.reduce((n, f) => n + (f.pages ?? 1), 0);
+  const merged = arrivals.reduce((n, a) => n + a.copies - 1, 0);
+  const label = topic ?? (node ? `${subjectOf(node)?.code ?? ''} ${nodesById.get(node)?.code ?? nodesById.get(node)?.name ?? ''}`.trim() : undefined);
+
+  return (
+    <div className="mx-auto max-w-[78rem] px-4 pb-24 pt-5 sm:px-6 lg:px-8 lg:pb-10 lg:pt-6">
+      <PageHeader
+        title="Notes"
+        sub={`${all.length} files · ${pages} pages, every one read and placed on your syllabus`}
+        pill={<Pill tone="verdigris">{merged} forwarded copies merged</Pill>}
+      />
+
+      <div className="mt-5 flex flex-wrap items-center gap-3">
+        <label className="flex h-11 min-w-[16rem] flex-1 items-center gap-2.5 rounded-full border border-rule bg-sheet px-4 focus-within:border-verdigris">
+          <Icon name="search" size={17} className="text-ink-2" />
+          <input
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="Search every page, e.g. subnetting, master theorem"
+            className="h-full flex-1 bg-transparent text-[14px] outline-none placeholder:text-[var(--ph)]"
+          />
+        </label>
+        <div className="lg:hidden">
+          <Segmented value={circle} onChange={(c) => set({ in: c })} options={CIRCLES.map((c) => ({ id: c.id, label: c.label }))} />
+        </div>
+      </div>
+
+      <div className="mt-4 grid gap-4 lg:grid-cols-3 lg:items-start">
+        <ArrivalsTile className={clsx("lg:col-span-2", label && "order-2")} />
+        <ThinTile circle={circle} className={label ? "order-3" : undefined} />
+
+        <Tile
+          className={clsx("lg:col-span-3", label && "order-1")}
+          title={
+            <>
+              {label ? label : 'All files'}{' '}
+              <span className="font-mono text-[12px] font-medium text-ink-3">{list.length}</span>
+            </>
+          }
+          action={
+            label ? (
+              <button onClick={() => set({ node: null, topic: null })} className="btn btn-secondary h-8 px-3 text-[12.5px]">
+                {label} ×
+              </button>
+            ) : (
+              <span className="text-[12px] text-ink-2">Pick a module or topic in the tree to narrow this</span>
+            )
+          }
+        >
+          {list.length === 0 ? (
+            <div className="mt-3 rounded-[18px] border border-dashed border-rule p-6 text-center">
+              <p className="text-[14px] text-ink-2">
+                Nothing {circle === 'ktu' ? 'anywhere in KTU' : circle === 'college' ? 'in your college' : 'in your class'} covers this yet.
+              </p>
+              {circle !== 'ktu' && (
+                <button onClick={() => set({ in: circle === 'class' ? 'college' : 'ktu' })} className="btn btn-secondary mt-3">
+                  Look in {circle === 'class' ? 'your college' : 'all KTU'}
+                </button>
+              )}
+            </div>
+          ) : (
+            <ul className={clsx("mt-3 grid gap-3 md:auto-rows-fr", list.length > 2 && "md:grid-cols-2 xl:grid-cols-3")}>
+              {list.map(({ f, tags }) => (
+                <FileCard key={f.id} f={f} tags={tags.length ? tags : pageTags[f.id] ?? []} narrowed={!!(node || topic)} />
+              ))}
+            </ul>
+          )}
+        </Tile>
+      </div>
+    </div>
+  );
+}
+
+function FileCard({ f, tags, narrowed }: { f: Resource; tags: PageTag[]; narrowed: boolean }) {
+  const first = tags[0];
+  const other = f.institutionId !== 'pce' ? institutionsById.get(f.institutionId)?.short : undefined;
+  return (
+    <li>
+      <Link
+        to={`/notes/${f.id}${first ? `?page=${first.from}` : ''}`}
+        className="flex h-full flex-col rounded-[18px] border border-rule bg-paper p-4 transition-colors hover:border-ink-3"
+      >
+        <span className="flex items-center gap-2">
+          <SourceTag kind={f.source.kind} />
+          <span className="font-mono text-[11.5px] text-ink-2">
+            {f.pages ?? 1}p · {f.kind.replace('-', ' ')}
+          </span>
+          {other && <span className="ml-auto rounded-full border border-rule px-2 py-0.5 text-[11px] text-ink-2">from {other}</span>}
+        </span>
+        <span className="mt-2 line-clamp-2 text-[14.5px] font-semibold leading-snug">{f.title}</span>
+        <span className="mt-1 line-clamp-2 text-[12.5px] text-ink-2 max-sm:hidden">{f.excerpt}</span>
+        {tags.length > 0 && (
+          <span className="mt-3 flex flex-wrap gap-1.5 max-sm:hidden">
+            {tags.slice(0, narrowed ? 6 : 3).map((t) => (
+              <span key={`${t.from}-${t.topic}`} className="inline-flex h-6 items-center gap-1.5 rounded-full border border-rule bg-sheet px-2.5 text-[11.5px]">
+                <span className="font-mono text-ink-2">{pagesText(t)}</span>
+                <span className="max-w-[10rem] truncate">{t.topic ?? where(t)}</span>
+              </span>
+            ))}
+            {!narrowed && tags.length > 3 && <span className="self-center text-[11.5px] text-ink-2">+{tags.length - 3}</span>}
+          </span>
+        )}
+      </Link>
+    </li>
+  );
+}
+
+/** The intake: what came in, how it was read, where it went. The newest one reads live. */
+function ArrivalsTile({ className }: { className?: string }) {
+  const [read, setRead] = useState(arrivals[0]?.read ?? 0);
+  const live = arrivals[0];
+  const total = live ? files.find((f) => f.id === live.fileId)?.pages ?? 1 : 1;
+  useEffect(() => {
+    if (!live || read >= total) return;
+    const t = window.setTimeout(() => setRead((r) => r + 1), 900);
+    return () => {
+      window.clearTimeout(t);
+    };
+  }, [read, total, live]);
+
+  return (
+    <Tile className={className} title="Just came in" action={<span className="text-[12px] text-ink-2">Read once, kept for good</span>}>
+      <ul className="mt-2">
+        {arrivals.map((a, i) => {
+          const f = files.find((x) => x.id === a.fileId)!;
+          const tags = pageTags[f.id] ?? [];
+          const reading = i === 0 && read < total;
+          const unsure = tags.filter((t) => t.conf < 0.7);
+          const full = peopleById.get(f.uploaderId)?.name ?? '';
+          const by = /^(Prof|Dr)\.?\s/.test(full) ? full : full.split(' ')[0];
+          return (
+            <li key={`${a.fileId}-${i}`} className={clsx(i > 1 && "max-sm:hidden", "grid items-center gap-3 border-b border-rule py-3 last:border-0 sm:grid-cols-[1fr_auto]")}>
+              <span className="min-w-0">
+                <span className="flex items-center gap-2">
+                  <SourceTag kind={f.source.kind} />
+                  <Link to={`/notes/${f.id}`} className="truncate text-[14px] font-semibold hover:text-verdigris-ink">
+                    {f.title}
+                  </Link>
+                </span>
+                <span className="mt-1 flex min-w-0 items-center gap-1.5 text-[12px] text-ink-2">
+                  <span className="shrink-0">Arrived as</span>
+                  <span className="truncate font-mono text-[12px] text-ink-2 line-through decoration-ink-3">{a.arrivedAs}</span>
+                </span>
+                <span className="mt-0.5 block text-[12.5px] text-ink-2">
+                  {by ? `Shared by ${by}` : 'Shared'} · {formatDistanceToNowStrict(new Date(a.at), { addSuffix: true })}
+                  {a.copies > 1 && ` · ${a.copies} copies forwarded, kept once`}
+                </span>
+                {reading ? (
+                  <span className="mt-2 flex items-center gap-2">
+                    <span className="flex h-2 w-40 gap-[2px]" aria-label={`Reading page ${read} of ${total}`}>
+                      {Array.from({ length: total }, (_, p) => (
+                        <span key={p} className={clsx('h-full flex-1 rounded-[1px] transition-colors duration-300', p < read ? 'bg-verdigris' : 'bg-rule')} />
+                      ))}
+                    </span>
+                    <span className="font-mono text-[12px] text-ink-2">
+                      {Math.round((read / total) * 100)}% · page {read + 1} of {total}
+                    </span>
+                  </span>
+                ) : (
+                  <span className="anim-appear mt-2 flex flex-wrap gap-1.5">
+                    {tags.slice(0, 4).map((t) => (
+                      <span
+                        key={`${t.from}-${t.topic}`}
+                        className={clsx(
+                          'inline-flex h-6 max-w-full items-center gap-1.5 truncate whitespace-nowrap rounded-full border px-2.5 text-[11.5px]',
+                          t.conf < 0.7 ? 'border-dashed border-copper text-copper-ink' : 'border-rule bg-paper',
+                        )}
+                      >
+                        <span className="shrink-0 font-mono">{pagesText(t)}</span> <span className="truncate">{where(t)} · {t.topic}</span>
+                      </span>
+                    ))}
+                  </span>
+                )}
+              </span>
+              {reading ? null : unsure.length ? (
+                <Link to={`/notes/${f.id}?page=${unsure[0].from}`} className="btn btn-secondary h-8 justify-self-start px-3 text-[12px]">
+                  Check {pagesText(unsure[0])}
+                </Link>
+              ) : (
+                <span className="inline-flex items-center gap-1 text-[12px] text-verdigris-ink">
+                  <Icon name="check" size={14} /> Placed
+                </span>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </Tile>
+  );
+}
+
+/** Modules in the exam portion with no pages in this circle: where to ask for notes. */
+function ThinTile({ circle, className }: { circle: Circle; className?: string }) {
+  const { set } = useNotesFilter();
+  const progress = useApp((s) => s.progress);
+  const openSheet = useApp((s) => s.openSheet);
+  const counts = new Map<string, number>();
+  files
+    .filter((f) => inCircle(f, circle))
+    .forEach((f) => (pageTags[f.id] ?? []).forEach((t) => counts.set(t.nodeId, (counts.get(t.nodeId) ?? 0) + t.to - t.from + 1)));
+  const portion = examPortion.series2;
+  const thin = portion.filter((m) => !counts.get(m));
+  return (
+    <Tile className={className} title="Series 2 portion" action={<span className="font-mono text-[12px] text-ink-2">{portion.length - thin.length}/{portion.length} covered</span>}>
+      <div className="mt-3 grid gap-1.5">
+        {subjects().map((sj) => {
+          const mine = portion.filter((m) => nodesById.get(m)?.parentId === sj.id);
+          if (!mine.length) return null;
+          return (
+            <div key={sj.id} className="flex items-center gap-2">
+              <span className="w-10 font-mono text-[11.5px] text-ink-2">{sj.code}</span>
+              {mine.map((m) => {
+                const n = counts.get(m) ?? 0;
+                return (
+                  <button
+                    key={m}
+                    onClick={() => set({ node: m, topic: null })}
+                    title={`${sj.code} ${nodesById.get(m)?.code}: ${n} pages`}
+                    className={clsx(
+                      'flex h-8 flex-1 items-center justify-center gap-1 rounded-[10px] border font-mono text-[11px]',
+                      n ? 'border-rule bg-paper text-ink' : 'hatch border-dashed border-rule text-ink-2',
+                    )}
+                  >
+                    {nodesById.get(m)?.code} <span className="text-ink-2">{n ? `${n}p` : '-'}</span>
+                  </button>
+                );
+              })}
+            </div>
+          );
+        })}
+      </div>
+      {thin.length > 0 ? (
+        <div className="mt-auto rounded-[16px] border border-rule bg-paper p-3.5 [margin-top:1rem]">
+          <p className="text-[13px]">
+            <b className="font-semibold">
+              {thin.map((m) => `${subjectOf(m)?.code} ${nodesById.get(m)?.code}`).join(', ')}
+            </b>{' '}
+            {thin.length === 1 ? 'has' : 'have'} no notes {circle === 'ktu' ? 'anywhere yet' : circle === 'college' ? 'in your college' : 'in your class'}.
+          </p>
+          <div className="mt-2.5 flex flex-wrap gap-2">
+            {circle !== 'ktu' && (
+              <button onClick={() => set({ in: circle === 'class' ? 'college' : 'ktu' })} className="btn btn-secondary h-8 px-3 text-[12.5px]">
+                Look wider
+              </button>
+            )}
+            <button onClick={() => openSheet({ kind: 'ask', nodeId: thin[0], draft: 'Does anyone have notes for this module?' })} className="btn btn-tertiary h-8 text-[12.5px]">
+              Ask the class
+            </button>
+          </div>
+        </div>
+      ) : (
+        <p className="mt-auto pt-4 text-[12.5px] text-ink-2">Every module in the portion has notes. {progress['daa-m3']?.state === 'shaky' ? 'Start with DAA M3, your shakiest.' : ''}</p>
+      )}
+    </Tile>
+  );
+}
+
+// ---------- Viewer ----------
+
+function Viewer({ fileId }: { fileId: string }) {
+  const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
+  const f = files.find((x) => x.id === fileId);
+  const tags = pageTags[fileId] ?? [];
+  const total = f?.pages ?? 1;
+  const page = Math.min(total, Math.max(1, Number(params.get('page')) || 1));
+  const go = (p: number) => {
+    const n = new URLSearchParams(params);
+    n.set('page', String(Math.min(total, Math.max(1, p))));
+    setParams(n, { replace: true });
+  };
+  const progress = useApp((s) => s.progress);
+  const openSheet = useApp((s) => s.openSheet);
+  const [fixed, setFixed] = useState<Record<number, string>>({});
+  const [fixing, setFixing] = useState<number | null>(null);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement)?.tagName === 'INPUT') return;
+      if (e.key === 'ArrowRight') go(page + 1);
+      if (e.key === 'ArrowLeft') go(page - 1);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+    };
+  });
+
+  if (!f) {
+    return (
+      <div className="p-8">
+        <p className="text-ink-2">That file is not here.</p>
+        <Link to="/notes" className="btn btn-secondary mt-3">
+          Back to notes
+        </Link>
+      </div>
+    );
+  }
+
+  const here = tags.find((t) => page >= t.from && page <= t.to);
+  const by = peopleById.get(f.uploaderId)?.name;
+  const subj = here ? subjectOf(here.nodeId) : subjectOf(f.nodeId);
+
+  return (
+    <div className="mx-auto max-w-[84rem] px-4 pb-24 pt-5 sm:px-6 lg:px-8 lg:pb-10 lg:pt-6">
+      <div className="flex flex-wrap items-center gap-3">
+        <button onClick={() => navigate(-1)} className="btn btn-tertiary -ml-2">
+          <Icon name="chevron" size={16} className="rotate-180" /> Notes
+        </button>
+        <span className="order-last flex min-w-0 basis-full items-center gap-2 sm:order-none sm:basis-auto sm:flex-1">
+          <SourceTag kind={f.source.kind} />
+          <h1 className="line-clamp-2 text-[18px] sm:truncate sm:text-[20px] font-semibold tracking-[-0.015em]">{f.title}</h1>
+        </span>
+        <span className="ml-auto text-[12.5px] text-ink-2 sm:ml-0">
+          {by ? `Shared by ${by}` : ''} · {f.source.label}
+        </span>
+      </div>
+
+      <div className="mt-4 grid gap-4 lg:grid-cols-[1fr_20rem]">
+        <section className="flex min-w-0 flex-col rounded-tile border border-rule bg-sheet p-4 sm:p-5">
+          <div className="flex items-center gap-2">
+            <button onClick={() => go(page - 1)} disabled={page <= 1} aria-label="Previous page" className="grid h-9 w-9 place-items-center rounded-full border border-rule disabled:opacity-40">
+              <Icon name="chevron" size={16} className="rotate-180" />
+            </button>
+            <span className="font-mono text-[13px]">
+              {page} <span className="text-ink-2">/ {total}</span>
+            </span>
+            <button onClick={() => go(page + 1)} disabled={page >= total} aria-label="Next page" className="grid h-9 w-9 place-items-center rounded-full border border-rule disabled:opacity-40">
+              <Icon name="chevron" size={16} />
+            </button>
+            {here && (
+              <span className="ml-2 inline-flex h-7 items-center gap-1.5 truncate rounded-full border border-rule bg-paper px-3 text-[12px]">
+                <Tick state={progress[here.nodeId]?.state ?? 'untouched'} size="sm" />
+                <span className="font-mono">{where(here)}</span> · {fixed[here.from] ?? here.topic}
+              </span>
+            )}
+          </div>
+
+          {/* page strip: each block is a page, tinted by the range it belongs to */}
+          <div className="mt-3 flex h-3 gap-[2px]" role="group" aria-label="Pages">
+            {Array.from({ length: total }, (_, i) => {
+              const p = i + 1;
+              const t = tags.find((x) => p >= x.from && p <= x.to);
+              const ti = t ? tags.indexOf(t) : -1;
+              return (
+                <button
+                  key={p}
+                  onClick={() => go(p)}
+                  aria-label={`Page ${p}`}
+                  className={clsx(
+                    'h-full flex-1 rounded-[2px] transition-colors',
+                    p === page ? 'bg-ink' : t?.conf !== undefined && t.conf < 0.7 ? 'bg-copper/70' : ti % 2 ? 'bg-[oklch(0.5_0.004_70)]' : 'bg-[oklch(0.4_0.004_70)]',
+                  )}
+                />
+              );
+            })}
+          </div>
+
+          <PaperPage f={f} page={page} total={total} tag={here} subjectCode={subj?.code} />
+        </section>
+
+        <aside className="flex flex-col gap-4">
+          <section className="rounded-tile border border-rule bg-sheet p-5">
+            <p className="label-caps text-ink-3">Where these pages go</p>
+            <ol className="mt-3 space-y-1.5">
+              {tags.map((t) => {
+                const on = here === t;
+                const st = progress[t.nodeId]?.state ?? 'untouched';
+                return (
+                  <li key={t.from}>
+                    <button
+                      onClick={() => go(t.from)}
+                      className={clsx(
+                        'flex w-full items-center gap-2.5 rounded-[14px] border px-3 py-2 text-left transition-colors',
+                        on ? 'border-ink-2 bg-paper' : 'border-rule hover:border-ink-3',
+                      )}
+                    >
+                      <Tick state={st} size="sm" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[13px] font-medium">{fixed[t.from] ?? t.topic}</span>
+                        <span className="block font-mono text-[11.5px] text-ink-2">
+                          {pagesText(t)} · {where(t)}
+                        </span>
+                      </span>
+                      {t.conf < 0.7 && !fixed[t.from] && <span className="rounded-full border border-dashed border-copper px-2 py-0.5 text-[11px] text-copper-ink">check</span>}
+                    </button>
+                  </li>
+                );
+              })}
+            </ol>
+            {tags.length === 0 && <p className="mt-2 text-[13px] text-ink-2">This file is about the whole class, not one module.</p>}
+          </section>
+
+          {here && (
+            <section className="flex flex-col rounded-tile border border-rule bg-sheet p-5">
+              <p className="label-caps text-ink-3">This page</p>
+              {progress[here.nodeId]?.state === 'shaky' && (
+                <p className="mt-2 text-[13px] text-ink">You are <b className="font-semibold text-copper-ink">shaky</b> on {where(here)}. These pages are the ones to read.</p>
+              )}
+              <p className="mt-2 text-[13px] text-ink-2">
+                Placed on <b className="font-semibold text-ink">{where(here)} · {fixed[here.from] ?? here.topic}</b>, {Math.round(here.conf * 100)}% sure.
+              </p>
+              {fixing === here.from ? (
+                <div className="anim-appear mt-3 flex flex-wrap gap-1.5">
+                  {(nodesById.get(here.nodeId)?.topics ?? []).map((tp) => (
+                    <button
+                      key={tp}
+                      onClick={() => {
+                        setFixed({ ...fixed, [here.from]: tp });
+                        setFixing(null);
+                      }}
+                      className="h-8 rounded-full border border-rule px-3 text-[12px] hover:border-ink-3"
+                    >
+                      {tp}
+                    </button>
+                  ))}
+                  {modulesOf(subjectOf(here.nodeId)?.id ?? '')
+                    .filter((m) => m.id !== here.nodeId)
+                    .map((m) => (
+                      <button
+                        key={m.id}
+                        onClick={() => {
+                          setFixed({ ...fixed, [here.from]: `${m.code} ${m.name}` });
+                          setFixing(null);
+                        }}
+                        className="h-8 rounded-full border border-dashed border-rule px-3 text-[12px] text-ink-2 hover:border-ink-3"
+                      >
+                        {m.code}
+                      </button>
+                    ))}
+                </div>
+              ) : fixed[here.from] ? (
+                <p className="anim-appear mt-3 text-[12.5px] text-verdigris-ink">Moved. Thanks: the next file like this lands in the right place.</p>
+              ) : null}
+              <div className="mt-4 flex flex-wrap gap-2">
+                <button
+                  onClick={() => openSheet({ kind: 'ask', nodeId: here.nodeId, draft: `On page ${page} of "${f.title}": ` })}
+                  className="btn btn-primary"
+                >
+                  Ask about this page
+                </button>
+                <button onClick={() => setFixing(fixing === here.from ? null : here.from)} className="btn btn-tertiary">
+                  Wrong topic?
+                </button>
+              </div>
+            </section>
+          )}
+        </aside>
+      </div>
+    </div>
+  );
+}
+
+/** A stand-in for the rendered PDF page: paper on the dark desk, with the text the reader pulled out. */
+function PaperPage({ f, page, total, tag, subjectCode }: { f: Resource; page: number; total: number; tag?: PageTag; subjectCode?: string }) {
+  const hand = f.kind === 'notes' && f.source.kind !== 'classroom';
+  const lines = f.excerpt.split(/(?<=\.)\s+/);
+  return (
+    <div className="mt-4 flex justify-center rounded-[18px] bg-paper p-3 sm:p-6">
+      <article
+        key={page}
+        className={clsx(
+          'anim-appear aspect-[1/1.32] w-full max-w-[40rem] rounded-[6px] p-[7%] text-[oklch(0.22_0.01_70)] shadow-[0_12px_40px_oklch(0_0_0/0.5)]',
+          hand ? 'bg-[oklch(0.95_0.02_95)]' : 'bg-[oklch(0.97_0.004_80)]',
+        )}
+        style={hand ? { backgroundImage: 'repeating-linear-gradient(to bottom, transparent 0 27px, oklch(0.8 0.04 240 / 0.5) 27px 28px)' } : undefined}
+      >
+        <p className="flex justify-between font-mono text-[11px] text-[oklch(0.45_0.01_70)]">
+          <span>
+            {subjectCode} {tag ? nodesById.get(tag.nodeId)?.code : ''}
+          </span>
+          <span>
+            {page} / {total}
+          </span>
+        </p>
+        <h2 className={clsx('mt-5 text-[clamp(1.05rem,0.9rem+0.8vw,1.5rem)] font-semibold leading-tight', hand && 'font-read italic')}>{tag?.topic ?? f.title}</h2>
+        <div className={clsx('mt-4 space-y-3 text-[clamp(0.8rem,0.72rem+0.35vw,0.95rem)] leading-[1.75]', hand && 'font-read italic')}>
+          {lines.map((l, i) => (
+            <p key={i}>{l}</p>
+          ))}
+          <div className="space-y-2 pt-2" aria-hidden="true">
+            {[92, 80, 86, 64, 88, 72, 54].map((w, i) => (
+              <span key={i} className="block h-[7px] rounded-full bg-[oklch(0.86_0.006_70)]" style={{ width: `${w}%` }} />
+            ))}
+          </div>
+        </div>
+      </article>
+    </div>
+  );
+}
+
+// ---------- Sidebar: the syllabus tree, down to topics, with page counts ----------
+
+export function NotesSidebar() {
+  const { circle, node, topic, set } = useNotesFilter();
+  const navigate = useNavigate();
+  const { fileId } = useParams();
+  const [open, setOpen] = useState<Record<string, boolean>>({ daa: true });
+  const counts = new Map<string, number>();
+  files
+    .filter((f) => inCircle(f, circle))
+    .forEach((f) =>
+      (pageTags[f.id] ?? []).forEach((t) => {
+        const n = t.to - t.from + 1;
+        for (const k of [t.nodeId, nodesById.get(t.nodeId)?.parentId ?? '', `${t.nodeId}|${t.topic}`]) counts.set(k, (counts.get(k) ?? 0) + n);
+      }),
+    );
+  const pick = (next: { node?: string | null; topic?: string | null }) => {
+    if (fileId) navigate(`/notes?in=${circle}${next.node ? `&node=${next.node}` : ''}${next.topic ? `&topic=${encodeURIComponent(next.topic)}` : ''}`);
+    else set(next);
+  };
+  const rowCls = (on: boolean) =>
+    clsx('mx-2 flex w-[calc(100%-1rem)] items-center gap-2 rounded-ctl pr-2 text-left transition-colors', on ? 'bg-verdigris-soft font-semibold text-verdigris-ink' : 'text-ink-2 hover:bg-paper hover:text-ink');
+  const Count = ({ n }: { n?: number }) => <span className="ml-auto shrink-0 font-mono text-[11px] text-ink-3">{n ? `${n}p` : '-'}</span>;
+
+  return (
+    <aside className="flex h-full w-[272px] shrink-0 flex-col border-r border-rule bg-sunk">
+      <header className="border-b border-rule px-4 pb-3 pt-4">
+        <p className="text-[15px] font-semibold">Notes</p>
+        <p className="text-[12px] text-ink-3">Placed on the KTU 2019 syllabus</p>
+        <div className="mt-3 flex rounded-full border border-rule bg-paper p-0.5" role="radiogroup" aria-label="Where to look">
+          {CIRCLES.map((c) => (
+            <button
+              key={c.id}
+              role="radio"
+              aria-checked={circle === c.id}
+              onClick={() => set({ in: c.id })}
+              className={clsx('h-7 flex-1 rounded-full text-[11.5px] font-semibold transition-colors', circle === c.id ? 'bg-ink text-paper' : 'text-ink-2 hover:text-ink')}
+            >
+              {c.id === 'class' ? 'Class' : c.id === 'college' ? 'College' : 'KTU'}
+            </button>
+          ))}
+        </div>
+      </header>
+      <nav className="min-h-0 flex-1 overflow-y-auto py-2" aria-label="Syllabus">
+        <button onClick={() => pick({ node: null, topic: null })} className={clsx(rowCls(!node && !topic && !fileId), 'h-8 pl-2 text-[14px]')}>
+          <Icon name="library" size={16} className="shrink-0 opacity-70" />
+          All files
+        </button>
+        {subjects().map((s) => {
+          const ex = open[s.id];
+          return (
+            <div key={s.id} className="mt-1">
+              <div className="relative">
+                <button onClick={() => pick({ node: s.id, topic: null })} className={clsx(rowCls(node === s.id && !topic), 'h-8 pl-2 text-[14px]')}>
+                  <span className="w-9 shrink-0 font-mono text-[11.5px] font-medium">{s.code}</span>
+                  <span className="truncate">{s.name}</span>
+                  <span className="mr-6 ml-auto shrink-0 font-mono text-[11px] text-ink-3">{counts.get(s.id) ? `${counts.get(s.id)}p` : '-'}</span>
+                </button>
+                <button
+                  onClick={() => setOpen({ ...open, [s.id]: !ex })}
+                  aria-expanded={!!ex}
+                  aria-label={`${ex ? 'Hide' : 'Show'} ${s.code} modules`}
+                  className="absolute right-3 top-1/2 grid h-6 w-6 -translate-y-1/2 place-items-center rounded text-ink-3 hover:bg-sheet hover:text-ink"
+                >
+                  <Icon name="down" size={13} className={clsx('transition-transform duration-150', !ex && '-rotate-90')} />
+                </button>
+              </div>
+              {ex &&
+                modulesOf(s.id).map((m) => (
+                  <div key={m.id}>
+                    <button onClick={() => pick({ node: m.id, topic: null })} className={clsx(rowCls(node === m.id && !topic), 'h-7 pl-5 text-[13px]')}>
+                      <span className="w-6 shrink-0 font-mono text-[11px]">{m.code}</span>
+                      <span className="truncate">{m.name}</span>
+                      <Count n={counts.get(m.id)} />
+                    </button>
+                    {node === m.id &&
+                      (m.topics ?? []).map((tp) => {
+                        const n = counts.get(`${m.id}|${tp}`);
+                        return (
+                          <button
+                            key={tp}
+                            onClick={() => pick({ node: m.id, topic: tp })}
+                            className={clsx(rowCls(topic === tp), 'h-7 pl-12 text-[12.5px]', !n && 'opacity-70')}
+                          >
+                            <span className={clsx('h-1.5 w-1.5 shrink-0 rounded-full', n ? 'bg-ink-2' : 'border border-ink-3')} />
+                            <span className="truncate">{tp}</span>
+                            <Count n={n} />
+                          </button>
+                        );
+                      })}
+                  </div>
+                ))}
+            </div>
+          );
+        })}
+      </nav>
+    </aside>
+  );
+}

@@ -1,0 +1,298 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Tokens: see DESIGN.md. Warm neutrals (hue 65-80), verdigris for action, copper for kept knowledge. */
+:root {
+  --paper: oklch(0.968 0.007 80);
+  --sheet: oklch(0.988 0.004 80);
+  --sunk: oklch(0.935 0.01 78);
+  --rule: oklch(0.872 0.012 75);
+
+  --ink: oklch(0.225 0.012 70);
+  --ink-2: oklch(0.445 0.012 65);
+  --ink-3: oklch(0.51 0.01 65);
+  --ph: oklch(0.62 0.008 65); /* 4.76:1 on --sunk, the darkest surface it sits on */
+
+  --verdigris: oklch(0.495 0.08 178);
+  --verdigris-soft: oklch(0.925 0.03 178);
+  --verdigris-ink: oklch(0.38 0.07 178);
+
+  --copper: oklch(0.575 0.12 52);
+  --copper-soft: oklch(0.945 0.03 62);
+  --copper-ink: oklch(0.45 0.11 50);
+
+  --rail: oklch(0.245 0.014 70);
+  --rail-2: oklch(0.31 0.014 70);
+  --rail-ink: oklch(0.93 0.01 80);
+  --rail-dim: oklch(0.72 0.012 75);
+
+  /* Source tags: quiet hues, no brand marks. */
+  --src-wa: oklch(0.47 0.09 150);
+  --src-wa-bg: oklch(0.94 0.03 150);
+  --src-gc: oklch(0.5 0.1 75);
+  --src-gc-bg: oklch(0.95 0.04 85);
+  --src-em: oklch(0.47 0.07 245);
+  --src-em-bg: oklch(0.94 0.02 245);
+  --src-lms: oklch(0.5 0.1 35);
+  --src-lms-bg: oklch(0.945 0.03 40);
+  --src-tg: oklch(0.48 0.08 225);
+  --src-tg-bg: oklch(0.94 0.025 225);
+
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  color-scheme: light;
+}
+
+/* Dark (default): near-black warm neutrals, tiles lifted one step, accents brightened for contrast. */
+:root[data-theme='dark'] {
+  --paper: oklch(0.155 0.004 70);
+  --sheet: oklch(0.2 0.005 70);
+  --sunk: oklch(0.245 0.006 70);
+  --rule: oklch(0.315 0.006 70);
+
+  --ink: oklch(0.95 0.005 80);
+  --ink-2: oklch(0.79 0.008 75);
+  --ink-3: oklch(0.78 0.008 70);
+  --ph: oklch(0.55 0.008 70);
+
+  --verdigris: oklch(0.76 0.1 178);
+  --verdigris-soft: oklch(0.3 0.045 178);
+  --verdigris-ink: oklch(0.84 0.085 178);
+
+  --copper: oklch(0.73 0.13 55);
+  --copper-soft: oklch(0.31 0.055 55);
+  --copper-ink: oklch(0.81 0.11 60);
+
+  --rail: oklch(0.12 0.003 70);
+  --rail-2: oklch(0.235 0.005 70);
+  --rail-ink: oklch(0.95 0.005 80);
+  --rail-dim: oklch(0.74 0.008 70);
+
+  --src-wa: oklch(0.8 0.1 150);
+  --src-wa-bg: oklch(0.29 0.04 150);
+  --src-gc: oklch(0.83 0.1 85);
+  --src-gc-bg: oklch(0.3 0.045 85);
+  --src-em: oklch(0.8 0.07 245);
+  --src-em-bg: oklch(0.29 0.035 245);
+  --src-lms: oklch(0.8 0.09 40);
+  --src-lms-bg: oklch(0.3 0.045 40);
+  --src-tg: oklch(0.8 0.08 225);
+  --src-tg-bg: oklch(0.29 0.035 225);
+
+  /* chart series: same lightness, hue does the work */
+  --c-1: oklch(0.73 0.13 55);
+  --c-2: oklch(0.76 0.1 178);
+  --c-3: oklch(0.82 0.12 95);
+  --c-4: oklch(0.72 0.1 255);
+  color-scheme: dark;
+}
+
+/* Hatched fill for empty bars and past days. */
+.hatch {
+  background-image: repeating-linear-gradient(135deg, var(--rule) 0 1px, transparent 1px 7px);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: Manrope, 'Segoe UI', system-ui, sans-serif;
+  font-size: 0.9375rem;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background: var(--copper-soft);
+  color: var(--ink);
+}
+
+:focus-visible {
+  outline: 2px solid var(--verdigris);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* Thin, warm scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--rule) transparent;
+}
+
+@layer components {
+  /* Section labels are sentence case everywhere; uppercase is left to mono codes. */
+  .label-caps {
+    @apply font-ui text-[13px] font-semibold text-ink-2;
+    letter-spacing: 0;
+  }
+  .title-read {
+    font-family: Manrope, 'Segoe UI', system-ui, sans-serif;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    line-height: 1.15;
+    font-size: 1.625rem;
+  }
+  /*
+   * A kept piece of knowledge: a scholion. Untinted serif text with a hairline
+   * copper mark standing in the margin beside it, not a tinted card with a side tab.
+   */
+  .kept {
+    position: relative;
+    font-family: Newsreader, Georgia, serif;
+    font-size: 1.0625rem;
+    line-height: 1.6;
+    color: var(--ink);
+  }
+  .kept::before {
+    content: '';
+    position: absolute;
+    left: -0.875rem;
+    top: 0.35em;
+    bottom: 0.35em;
+    width: 1px;
+    background: var(--copper);
+  }
+  .cite {
+    font-family: 'JetBrains Mono', Consolas, monospace;
+    font-size: 0.7rem;
+    font-weight: 500;
+    color: var(--copper-ink);
+    vertical-align: super;
+    line-height: 0;
+  }
+}
+
+/* Appear: fade + 6px rise. */
+@keyframes appear {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes slide-in {
+  from {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+.anim-appear {
+  animation: appear 180ms var(--ease-out) both;
+}
+.anim-slide {
+  animation: slide-in 220ms var(--ease-out) both;
+}
+
+/* The Stamp lands: 1.15 -> 1, no overshoot, 120ms. */
+@keyframes stamp-land {
+  from {
+    opacity: 0;
+    transform: rotate(-2deg) scale(1.15);
+  }
+  to {
+    opacity: 1;
+    transform: rotate(-2deg) scale(1);
+  }
+}
+.anim-stamp {
+  animation: stamp-land 120ms var(--ease-out) both;
+}
+
+/* The Pencil Note underline is drawn once, 400ms, after the text settles. */
+@keyframes pencil-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+.pencil-line {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: pencil-draw 400ms 220ms ease-out forwards;
+}
+
+/* Sheets rise from the bottom on phone, slide from the right on laptop. */
+@keyframes sheet-up {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+.anim-sheet {
+  animation: sheet-up 220ms var(--ease-out) both;
+}
+@media (min-width: 1024px) {
+  .anim-sheet {
+    animation-name: slide-in;
+  }
+}
+
+/* The Fold: a slip folds shut and is gone. The student watches the app forget. */
+@keyframes fold-away {
+  0% {
+    transform: perspective(600px) rotateX(0);
+    opacity: 1;
+  }
+  70% {
+    transform: perspective(600px) rotateX(-88deg);
+    opacity: 0.5;
+  }
+  100% {
+    transform: perspective(600px) rotateX(-90deg);
+    opacity: 0;
+  }
+}
+.anim-fold {
+  transform-origin: top center;
+  animation: fold-away 420ms ease-in forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .anim-appear,
+  .anim-slide,
+  .anim-sheet,
+  .anim-stamp,
+  .anim-fold {
+    animation-duration: 1ms;
+  }
+  .pencil-line {
+    animation-duration: 1ms;
+    animation-delay: 0ms;
+  }
+}
+
+/* One button system: primary (teal fill), secondary (raised surface), tertiary (text). 36px, pill. */
+@layer components {
+  .btn {
+    @apply inline-flex h-9 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-4 text-[13px] font-semibold transition-colors;
+  }
+  .btn-primary {
+    @apply bg-verdigris text-paper hover:bg-verdigris-ink;
+  }
+  .btn-primary:disabled {
+    @apply cursor-not-allowed border border-dashed border-ink-3 bg-transparent text-ink-2 hover:bg-transparent;
+  }
+  .btn-secondary {
+    @apply bg-sunk text-ink hover:bg-rule;
+  }
+  .btn-tertiary {
+    @apply px-2 text-ink-2 hover:text-ink;
+  }
+}

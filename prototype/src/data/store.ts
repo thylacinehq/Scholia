@@ -1,0 +1,250 @@
+import { create } from 'zustand';
+import * as seed from './seed';
+import * as student from './seed-student';
+import * as notesSeed from './seed-notes';
+import type { GuideNote, ID, KNode, ModuleState, Progress } from './types';
+
+/**
+ * Demo store. Seed data is static; the student's own state lives here so the screens react.
+ * No backend: a reload resets the demo.
+ */
+
+export type Layer = 'dated' | 'kept' | 'doubts';
+export type Sheet =
+  | { kind: 'margin'; nodeId: ID; layer: Layer }
+  | { kind: 'ask'; nodeId: ID; draft?: string }
+  | { kind: 'kept'; id: ID }
+  | null;
+
+export type Tone = 'gentle' | 'blunt';
+
+interface LocalDoubt {
+  id: ID;
+  nodeId: ID;
+  text: string;
+  tried?: string;
+  at: string;
+}
+
+interface AppState {
+  done: Record<ID, true>;
+  toggleDone: (deadlineId: ID) => void;
+
+  progress: Record<ID, Progress>;
+  recordAnswer: (nodeId: ID, right: boolean) => void;
+
+  notes: GuideNote[];
+  /** Notes the student marked wrong: kept for one beat so the Fold can play, then removed. */
+  forgetNote: (id: ID) => void;
+  addNote: (text: string) => void;
+
+  notToday: number;
+  pressNotToday: () => void;
+
+  tone: Tone;
+  setTone: (t: Tone) => void;
+
+  sheet: Sheet;
+  openSheet: (s: Sheet) => void;
+
+  doubts: LocalDoubt[];
+  postDoubt: (nodeId: ID, text: string, tried?: string) => void;
+}
+
+let n = 0;
+
+export const useApp = create<AppState>((set) => ({
+  done: {},
+  toggleDone: (id) =>
+    set((s) => {
+      const done = { ...s.done };
+      if (done[id]) delete done[id];
+      else done[id] = true;
+      return { done };
+    }),
+
+  progress: Object.fromEntries(student.progress.map((p) => [p.nodeId, p])),
+  recordAnswer: (nodeId, right) =>
+    set((s) => {
+      const p = s.progress[nodeId] ?? { nodeId, state: 'untouched' as ModuleState, right: 0, wrong: 0 };
+      const next: Progress = {
+        ...p,
+        right: p.right + (right ? 1 : 0),
+        wrong: p.wrong + (right ? 0 : 1),
+        lastPractised: new Date().toISOString(),
+        // Within one session a module can only reach "shaky": "solid" needs a right answer on a later day.
+        state: p.state === 'untouched' ? 'shaky' : p.state,
+      };
+      return { progress: { ...s.progress, [nodeId]: next } };
+    }),
+
+  notes: student.guideNotes,
+  forgetNote: (id) => set((s) => ({ notes: s.notes.filter((x) => x.id !== id) })),
+  addNote: (text) =>
+    set((s) => ({ notes: [...s.notes, { id: `n${Date.now()}`, kind: 'style', text, because: 'You told the guide this yourself.', byStudent: true }] })),
+
+  notToday: 0,
+  pressNotToday: () => set((s) => ({ notToday: s.notToday + 1 })),
+
+  tone: 'gentle',
+  setTone: (tone) => set({ tone }),
+
+  sheet: null,
+  openSheet: (sheet) => set({ sheet }),
+
+  doubts: [],
+  postDoubt: (nodeId, text, tried) =>
+    set((s) => ({ doubts: [...s.doubts, { id: `local-q${++n}`, nodeId, text, tried, at: new Date().toISOString() }] })),
+}));
+
+// ---------- Lookups ----------
+const byId = <T extends { id: ID }>(xs: T[]) => new Map(xs.map((x) => [x.id, x]));
+
+export const peopleById = byId(seed.people);
+export const institutionsById = byId(seed.institutions);
+export const resourcesById = byId(seed.resources);
+export const questionsById = byId(seed.questions);
+export const nodesById = byId(seed.nodes);
+export const knowledgeById = byId(seed.knowledge);
+export const messagesById = byId(seed.messages);
+
+/** Node path from the board down to `id`, e.g. KTU > CSE > S5 > CN > M3. */
+export function nodePath(id: ID | undefined) {
+  const path: KNode[] = [];
+  let cur = id ? nodesById.get(id) : undefined;
+  while (cur) {
+    path.unshift(cur);
+    cur = cur.parentId ? nodesById.get(cur.parentId) : undefined;
+  }
+  return path;
+}
+
+export const subjectOf = (nodeId: ID) => nodePath(nodeId).find((x) => x.kind === 'subject');
+export const modulesOf = (subjectId: ID) => seed.nodes.filter((x) => x.kind === 'module' && x.parentId === subjectId);
+export const subjects = () => student.SUBJECTS.map((id) => nodesById.get(id)!);
+
+/** Everything at or below a node. */
+function within(nodeId: ID, target: ID) {
+  return target === nodeId || nodePath(target).some((x) => x.id === nodeId);
+}
+
+/** What hangs off one module, for the Margin Notch and the margin sheet. */
+export function marginOf(nodeId: ID) {
+  const dated = seed.deadlines.filter((d) => within(nodeId, d.nodeId));
+  const kept = seed.knowledge.filter((k) => within(nodeId, k.nodeId));
+  const doubts = seed.questions.filter((q) => within(nodeId, q.nodeId) && q.status !== 'resolved');
+  const files = seed.resources.filter((r) => within(nodeId, r.nodeId));
+  return { dated, kept, doubts, files };
+}
+
+// ---------- Time ----------
+export const DAY = 24 * 60 * 60 * 1000;
+export const daysUntil = (iso: string) => Math.ceil((new Date(iso).getTime() - Date.now()) / DAY);
+
+export const nextExam = () =>
+  [...student.exams].filter((e) => daysUntil(e.starts) >= 0).sort((a, b) => a.starts.localeCompare(b.starts))[0];
+
+/** Share of a subject's exam portion that is solid, 0..1. */
+export function readiness(subjectId: ID, progress: Record<ID, Progress>, examId = 'series2') {
+  const portion = (student.examPortion[examId] ?? []).filter((m) => nodesById.get(m)?.parentId === subjectId);
+  if (!portion.length) return { ready: 0, portion, weakest: undefined as ID | undefined };
+  const solid = portion.filter((m) => progress[m]?.state === 'solid').length;
+  const weakest = portion
+    .filter((m) => progress[m]?.state !== 'solid')
+    .sort((a, b) => order(progress[a]?.state) - order(progress[b]?.state))[0];
+  return { ready: solid / portion.length, portion, weakest };
+}
+const order = (s?: ModuleState) => ({ untouched: 0, shaky: 1, due: 2, solid: 3 })[s ?? 'untouched'];
+
+/** Notes brought in for a subject: files, pages, and which modules have at least one. */
+export function notesOf(subjectId: ID) {
+  const files = notesSeed.files.filter((r) => r.institutionId === notesSeed.HOME_COLLEGE && within(subjectId, r.nodeId));
+  const pages = files.reduce((n, r) => n + (r.pages ?? 1), 0);
+  const covered = new Set(files.map((r) => nodePath(r.nodeId).find((x) => x.kind === 'module')?.id).filter(Boolean));
+  return { files, pages, covered };
+}
+
+export const markFor = (subjectId: ID) => student.marks.find((m) => m.subjectId === subjectId);
+
+// ---------- The Pencil Note: the guide's one line a day (rules, not AI) ----------
+export interface PencilNote {
+  state: 'nudge' | 'tick' | 'concern' | 'folded';
+  /** Sentence parts; `mark` is the phrase that gets the pencil underline. */
+  before: string;
+  mark: string;
+  after: string;
+  nodeId?: ID;
+  minutes?: number;
+  why: string;
+}
+
+export function pencilNote(s: Pick<AppState, 'progress' | 'notes' | 'notToday' | 'tone'>): PencilNote {
+  if (s.notToday >= 2) {
+    return {
+      state: 'folded',
+      before: 'Taking a break is fine.',
+      mark: ' Back when you are.',
+      after: '',
+      why: 'You pressed "Not today" twice, so the guide stays quiet until you open a module yourself.',
+    };
+  }
+  const exam = nextExam();
+  const days = exam ? daysUntil(exam.starts) : 99;
+  const has = (id: ID) => s.notes.some((x) => x.id === id);
+  const examples = has('g2');
+  const proofs = has('g3');
+
+  // Score every module in the exam portion that is not solid yet.
+  const portion = exam ? student.examPortion[exam.id] ?? [] : [];
+  const scored = portion
+    .map((m) => {
+      const p = s.progress[m];
+      const subj = nodesById.get(m)!.parentId!;
+      const mark = markFor(subj);
+      let score = p?.state === 'solid' ? -99 : 0;
+      score += p?.state === 'shaky' ? 4 : p?.state === 'due' ? 2 : p?.state === 'untouched' ? 3 : 0;
+      score += (p?.wrong ?? 0) * 0.5;
+      if (mark) score += (1 - mark.got / mark.max) * 4; // where Series 1 cost marks
+      if (proofs && subj === 'daa') score += 3; // the guide's note on DAA proofs
+      return { m, score, subj };
+    })
+    .filter((x) => x.score > 0)
+    .sort((a, b) => b.score - a.score);
+
+  if (!scored.length) {
+    return {
+      state: 'tick',
+      before: 'Everything in the portion is',
+      mark: ' solid',
+      after: '. A short review on Thursday keeps it that way.',
+      why: 'Every module in the exam portion was right on a delayed retry.',
+    };
+  }
+
+  const top = scored[0];
+  const node = nodesById.get(top.m)!;
+  const subj = nodesById.get(top.subj)!;
+  const minutes = 15;
+  const how = examples ? 'with worked examples' : 'of practice';
+  const where = `${subj.code} Module ${node.code?.replace('M', '')}`;
+  const st = s.progress[top.m]?.state;
+  const now = st === 'untouched' ? " hasn't been opened yet" : st === 'due' ? ' is due for review' : ' is still shaky';
+  const lost = proofs && top.subj === 'daa' ? `${now}, and DAA proofs cost you the most in Series 1` : now;
+  const daysText = days <= 0 ? 'Series 2 starts today.' : `Series 2 in ${days} day${days === 1 ? '' : 's'}.`;
+
+  return {
+    state: days <= 3 ? 'concern' : 'nudge',
+    before: `${daysText} `,
+    mark: where,
+    after: s.tone === 'blunt' ? `${lost}. ${minutes} minutes ${how}, now.` : `${lost}. ${minutes} minutes ${how}?`,
+    nodeId: top.m,
+    minutes,
+    why: [
+      `${where} is ${s.progress[top.m]?.state ?? 'untouched'} and in the Series 2 portion.`,
+      proofs && top.subj === 'daa' ? 'Your notebook says proofs in DAA are a weak spot.' : '',
+      examples ? 'Your notebook says worked examples work best for you.' : '',
+    ]
+      .filter(Boolean)
+      .join(' '),
+  };
+}

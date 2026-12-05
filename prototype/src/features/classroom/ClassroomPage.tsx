@@ -1,0 +1,244 @@
+import { useState } from 'react';
+import { Link } from 'react-router-dom';
+import clsx from 'clsx';
+import { channels, messages } from '../../data/seed';
+import { examPortion } from '../../data/seed-student';
+import { daysUntil, notesOf, marginOf, markFor, modulesOf, nextExam, nodesById, peopleById, subjects, useApp } from '../../data/store';
+import { format } from 'date-fns';
+import { HatchBars, PageHeader, Pill } from '../../ui/Bento';
+import { Tile } from '../home/HomePage';
+import type { Message } from '../../data/types';
+import { Tick, STATE_LABEL } from '../../ui/ModuleTicks';
+import { SourceTag } from '../../ui/SourceTag';
+import { Icon } from '../../ui/Icon';
+import { ago } from '../../ui/time';
+
+/** Who teaches what (demo). Subjects without a teacher on Scholia yet show none. */
+export const TEACHER: Record<string, string> = { cn: 'u-meera', daa: 'u-joseph' };
+
+/** Notices for the class: anything brought in from outside, plus posts by faculty and the rep. */
+const NOTICE_CHANNELS = new Set(['c-ann', 'c-s5b', 'c-cn', 'c-daa', 'c-cnlab']);
+export function classNotices(): Message[] {
+  return messages
+    .filter((m) => NOTICE_CHANNELS.has(m.channelId) && !m.parentId)
+    .filter((m) => m.source.kind !== 'native' || ['faculty', 'rep'].includes(peopleById.get(m.authorId)?.role ?? ''))
+    .sort((a, b) => b.at.localeCompare(a.at));
+}
+
+/**
+ * Classroom: your class (S5 CSE B). Notices from the class, and below them the subjects,
+ * each opening into its modules. This is the tree: class > subject > module.
+ */
+export function ClassroomPage() {
+  const progress = useApp((s) => s.progress);
+  const exam = nextExam();
+  const subs = subjects();
+  const rows = subs.map((s) => ({ s, m: markFor(s.id), n: notesOf(s.id) }));
+  const lowest = [...rows].filter((x) => x.m).sort((a, b) => a.m!.got - b.m!.got)[0]?.s.id;
+  const portion = examPortion.series2;
+  const solid = portion.filter((m) => progress[m]?.state === 'solid').length;
+  const notices = classNotices().length;
+  return (
+    <div className="mx-auto w-full max-w-[1180px] px-4 pb-14 pt-5 lg:px-7 lg:pt-7">
+      <PageHeader
+        title="S5 CSE B"
+        sub="Periyar College of Engineering · Computer Science, semester 5 · KTU 2019 scheme · 62 students"
+        pill={<Pill>{notices} new notices</Pill>}
+      />
+
+      <div className="mt-5 grid gap-3.5 lg:grid-cols-3 lg:items-start">
+        <Tile title="Series 1 marks" action={<span className="text-[12.5px] text-ink-3">out of 50</span>}>
+          <div className="mt-3">
+            <HatchBars
+              height={170}
+              axis={[50, 25, 0]}
+              bars={rows
+                .filter((x) => x.m)
+                .map((x) => ({
+                  key: x.s.id,
+                  label: [x.s.code!, ''] as [string, string],
+                  value: (x.m!.got / x.m!.max) * 100,
+                  top: String(x.m!.got),
+                  tone: x.s.id === lowest ? ('warn' as const) : ('plain' as const),
+                }))}
+            />
+          </div>
+        </Tile>
+
+        <Tile title="Notes" action={<span className="text-[12.5px] text-ink-2">read and placed on the syllabus</span>}>
+          <ul className="mt-3 space-y-1.5">
+            {rows.map(({ s: subj, n }) => (
+              <li key={subj.id} className="flex items-center gap-3 rounded-full border border-rule bg-paper px-3.5 py-2">
+                <span className="w-10 shrink-0 font-mono text-[12px] font-medium">{subj.code}</span>
+                <span className="flex flex-1 gap-1" aria-label={`${n.covered.size} of ${modulesOf(subj.id).length} modules have notes`}>
+                  {modulesOf(subj.id).map((m) => (
+                    <span key={m.id} className={clsx('h-3.5 flex-1 rounded-[3px] border', n.covered.has(m.id) ? 'border-[oklch(0.5_0.004_70)] bg-[oklch(0.62_0.004_70)]' : 'hatch border-rule bg-sunk')} />
+                  ))}
+                </span>
+                <span className="w-[6.5rem] text-right font-mono text-[12px] text-ink-2">
+                  {n.files.length} file{n.files.length === 1 ? "" : "s"} · {n.pages}p
+                </span>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-auto pt-3 text-[12px] text-ink-2">Each block is a module. Hatched means no notes yet.</p>
+        </Tile>
+
+        <Tile title={exam?.name ?? 'Next exam'}>
+          <div className="mt-2 flex items-end gap-3">
+            <span className="text-[44px] font-semibold leading-none tracking-[-0.03em]">{exam ? daysUntil(exam.starts) : '-'}</span>
+            <span className="pb-1 text-[13px] leading-tight text-ink-2">
+              days left
+              <br />
+              <span className="text-[12px] text-ink-3">from {exam ? format(new Date(exam.starts), 'EEE d MMM') : ''}</span>
+            </span>
+          </div>
+          <div className="mt-auto rounded-[16px] border border-rule bg-paper p-3.5 [margin-top:1rem]">
+            <p className="text-[12.5px] text-ink-2">Modules 1 to 3 of every subject</p>
+            <p className="mt-1 flex items-baseline gap-2">
+              <span className="text-[22px] font-semibold leading-none">
+                {solid}/{portion.length}
+              </span>
+              <span className="text-[12.5px] text-ink-3">solid so far</span>
+            </p>
+            <div className="mt-2.5 grid gap-1.5">
+              {subjects().map((sj) => {
+                const mine = portion.filter((m) => nodesById.get(m)?.parentId === sj.id);
+                if (!mine.length) return null;
+                return (
+                  <div key={sj.id} className="flex items-center gap-2">
+                    <span className="w-10 font-mono text-[11px] text-ink-2">{sj.code}</span>
+                    {mine.map((m) => (
+                      <Tick key={m} state={progress[m]?.state ?? 'untouched'} />
+                    ))}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+          <Link to="/practice/daa-m3" className="btn btn-primary mt-3 self-start">
+            Practise DAA M3, your shakiest
+          </Link>
+        </Tile>
+
+        <Subjects />
+        <Stream />
+      </div>
+    </div>
+  );
+}
+
+function Subjects() {
+  const progress = useApp((s) => s.progress);
+  return (
+    <section aria-labelledby="subj-h" className="rounded-tile border border-rule bg-sheet p-5 lg:col-span-2">
+      <div className="flex items-baseline gap-3 pb-3">
+        <h2 id="subj-h" className="text-[17px] font-semibold tracking-[-0.01em] text-ink">
+          Subjects
+        </h2>
+        <span className="text-[12.5px] text-ink-3">{subjects().length} this semester</span>
+      </div>
+      <ul className="space-y-3">
+        {subjects().map((subj) => {
+          const mods = modulesOf(subj.id);
+          const teacher = TEACHER[subj.id] ? peopleById.get(TEACHER[subj.id]) : undefined;
+          const m = marginOf(subj.id);
+          const mark = markFor(subj.id);
+          return (
+            <li key={subj.id} className="rounded-[18px] border border-rule bg-paper p-4 transition-colors hover:border-ink-3">
+              <Link to={`/classroom/${subj.id}`} className="group flex items-start gap-4">
+                <span className="min-w-0 flex-1">
+                  <span className="block font-mono text-[11.5px] font-medium text-ink-3">{subj.code}</span>
+                  <span className="block text-[clamp(1.1rem,1rem+0.4vw,1.25rem)] font-semibold leading-tight tracking-[-0.01em] group-hover:text-verdigris-ink">
+                    {subj.name}
+                  </span>
+                  <span className="mt-1 block text-[12.5px] text-ink-2">
+                    {teacher ? teacher.name : 'Teacher not on Scholia yet'}
+                    <span className="text-ink-3">
+                      {' '}
+                      · {m.kept.length} kept · {m.doubts.length} open doubt{m.doubts.length === 1 ? '' : 's'}
+                      {mark && ` · Series 1 ${mark.got}/${mark.max}`}
+                    </span>
+                  </span>
+                </span>
+                <Icon name="chevron" size={17} className="mt-1.5 text-ink-3 group-hover:text-ink" />
+              </Link>
+              {/* the branch: each module, its state, and a door straight to it */}
+              <ol className="mt-3 flex gap-1.5 overflow-x-auto sm:flex-wrap" aria-label={`${subj.code} modules`}>
+                {mods.map((mod) => {
+                  const st = progress[mod.id]?.state ?? 'untouched';
+                  const inExam = examPortion.series2.includes(mod.id);
+                  return (
+                    <li key={mod.id}>
+                      <Link
+                        to={`/classroom/${subj.id}#${mod.id}`}
+                        title={`Module ${mod.code?.replace('M', '')}: ${mod.name}. ${STATE_LABEL[st]}${inExam ? ', in Series 2' : ', not in Series 2'}`}
+                        className={clsx(
+                          'flex h-8 items-center gap-1.5 rounded-full border px-2.5 font-mono text-[11.5px] transition-colors hover:border-ink-3 hover:bg-sheet',
+                          inExam ? 'border-rule text-ink-2' : 'hatch border-dashed border-rule text-ink-2',
+                        )}
+                      >
+                        <Tick state={st} size="sm" />
+                        {mod.code}
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ol>
+            </li>
+          );
+        })}
+      </ul>
+      <p className="mt-3 text-[12px] text-ink-3">Hatched modules are not in the Series 2 portion.</p>
+    </section>
+  );
+}
+
+function Stream() {
+  const all = classNotices();
+  const [more, setMore] = useState(false);
+  const shown = more ? all : all.slice(0, 5);
+  return (
+    <section aria-labelledby="stream-h" className="rounded-tile border border-rule bg-sheet p-5">
+      <div className="flex items-baseline gap-3 pb-3">
+        <h2 id="stream-h" className="text-[17px] font-semibold tracking-[-0.01em] text-ink">
+          From your class
+        </h2>
+        <span className="text-[12.5px] text-ink-3">{all.length} notices</span>
+      </div>
+      <ul>
+        {shown.map((m) => {
+          const who = peopleById.get(m.authorId);
+          const ch = channels.find((c) => c.id === m.channelId);
+          const subj = ch?.nodeId ? nodesById.get(ch.nodeId) : undefined;
+          return (
+            <li key={m.id} className="border-b border-rule py-3.5 last:border-0">
+              <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-ink-3">
+                {m.source.kind !== 'native' && <SourceTag kind={m.source.kind} />}
+                <span className="font-ui text-[12.5px] font-semibold text-ink">{m.source.originalSender ?? who?.name}</span>
+                <span>{ago(m.at)}</span>
+                {subj?.kind === 'subject' && (
+                  <Link to={`/classroom/${subj.id}`} className="text-verdigris-ink hover:underline">
+                    {subj.code}
+                  </Link>
+                )}
+              </p>
+              <p className="mt-1.5 line-clamp-4 text-[14px] leading-relaxed text-ink">{m.body}</p>
+              {m.source.originalSender && who && (
+                <p className="mt-1 text-[11.5px] text-ink-3">Brought in by {who.name}</p>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {all.length > 5 && (
+        <button
+          onClick={() => setMore(!more)}
+          className="mt-2 h-9 w-full rounded-ctl text-[13px] font-semibold text-ink-2 hover:bg-sunk hover:text-ink"
+        >
+          {more ? 'Show fewer' : `Show all ${all.length}`}
+        </button>
+      )}
+    </section>
+  );
+}

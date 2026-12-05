@@ -1,0 +1,373 @@
+import { useState, type ReactNode } from 'react';
+import { NavLink, Outlet, useLocation } from 'react-router-dom';
+import clsx from 'clsx';
+import { modulesOf, nodesById, peopleById, subjectOf, subjects, useApp } from '../data/store';
+import { ME } from '../data/seed';
+import type { SourceKind } from '../data/types';
+import { Avatar } from '../ui/Avatar';
+import { Icon, type IconName } from '../ui/Icon';
+import { Tick } from '../ui/ModuleTicks';
+import { SOURCE, SourceTag } from '../ui/SourceTag';
+import { SheetHost } from '../features/sheets/SheetHost';
+import { NotesSidebar } from '../features/notes/NotesPage';
+import { classNotices } from '../features/classroom/ClassroomPage';
+import { circle, presence } from '../data/seed-student';
+import { Dot } from '../features/home/HomePage';
+import { ago } from '../ui/time';
+
+/**
+ * Laptop: the familiar three-column chat-app frame.
+ *  - rail: Today, then one tile per academic node (your college now, all of KTU later), you at the bottom
+ *  - sidebar: the tree. Today, the class stream, then every subject opening into its modules
+ *  - main: the page
+ * Phone: four tabs at the bottom. Practice is full screen, outside this shell.
+ */
+const TABS: { to: string; label: string; icon: IconName }[] = [
+  { to: '/today', label: 'Home', icon: 'home' },
+  { to: '/notes', label: 'Notes', icon: 'library' },
+  { to: '/classroom', label: 'Classroom', icon: 'classroom' },
+  { to: '/me', label: 'Notebook', icon: 'me' },
+];
+
+function EdgeBar({ on }: { on: boolean }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={clsx(
+        'absolute left-0 top-1/2 w-[3px] -translate-y-1/2 rounded-r-full bg-rail-ink transition-all duration-200',
+        on ? 'h-7' : 'h-0',
+      )}
+    />
+  );
+}
+
+function Rail() {
+  const { pathname } = useLocation();
+  const tile = (active: boolean) =>
+    clsx(
+      'grid h-[42px] w-[42px] place-items-center transition-all duration-200',
+      active ? 'rounded-[12px] bg-rail-ink text-rail' : 'rounded-[14px] bg-transparent text-rail-ink opacity-60 group-hover:rounded-[12px] group-hover:bg-rail-2 group-hover:opacity-100',
+    );
+  const today = pathname.startsWith('/today');
+  const college = pathname.startsWith('/classroom');
+  const me = pathname.startsWith('/me');
+  const notes = pathname.startsWith('/notes');
+  return (
+    <nav aria-label="Places" className="flex h-full w-[68px] shrink-0 flex-col items-center gap-1 bg-rail py-3">
+      <NavLink to="/today" title="Home" aria-label="Home" className="group relative flex w-full justify-center py-1">
+        <EdgeBar on={today} />
+        <span className={tile(today)}>
+          <Icon name="home" size={20} />
+        </span>
+      </NavLink>
+      <NavLink to="/notes" title="Notes" aria-label="Notes" className="group relative flex w-full justify-center py-1">
+        <EdgeBar on={notes} />
+        <span className={tile(notes)}>
+          <Icon name="library" size={20} />
+        </span>
+      </NavLink>
+      <div className="my-1.5 h-px w-7 bg-rail-2" />
+      <NavLink
+        to="/classroom"
+        title="Periyar College of Engineering"
+        aria-label="Periyar College of Engineering"
+        className="group relative flex w-full justify-center py-1"
+      >
+        <EdgeBar on={college} />
+        <span className={clsx(tile(college), 'font-mono text-[12px] font-medium')}>PCE</span>
+      </NavLink>
+      <span
+        title="All KTU colleges. Opens once more colleges join."
+        aria-label="All KTU colleges, not open yet"
+        className="relative flex w-full justify-center py-1"
+      >
+        <span className="grid h-[42px] w-[42px] place-items-center rounded-[14px] border border-rail-2 font-mono text-[11px] text-rail-ink opacity-40">
+          KTU
+        </span>
+      </span>
+      <div className="flex-1" />
+      <NavLink to="/me" title="Your notebook" aria-label="Your notebook" className="group relative flex w-full justify-center py-1">
+        <EdgeBar on={me} />
+        <span className={tile(me)}>
+          <Avatar id={ME} size={34} />
+        </span>
+      </NavLink>
+    </nav>
+  );
+}
+
+function Row({
+  to,
+  active,
+  children,
+  depth = 0,
+}: {
+  to: string;
+  active: boolean;
+  children: ReactNode;
+  depth?: 0 | 1;
+}) {
+  return (
+    <NavLink
+      to={to}
+      aria-current={active ? 'page' : undefined}
+      className={clsx(
+        'mx-2 flex items-center gap-2 rounded-ctl pr-2 transition-colors',
+        depth === 0 ? 'h-8 pl-2 text-[14px]' : 'h-7 pl-7 text-[13px]',
+        active ? 'bg-verdigris-soft font-semibold text-verdigris-ink' : 'text-ink-2 hover:bg-paper hover:text-ink',
+      )}
+    >
+      {children}
+    </NavLink>
+  );
+}
+
+function Group({ title, children }: { title: string; children: ReactNode }) {
+  const [open, setOpen] = useState(true);
+  return (
+    <section className="mt-4">
+      <button
+        onClick={() => setOpen(!open)}
+        aria-expanded={open}
+        className="label-caps flex w-full items-center gap-1 px-3 py-1 text-ink-3 hover:text-ink-2"
+      >
+        <Icon name="down" size={13} className={clsx('transition-transform duration-150', !open && '-rotate-90')} />
+        {title}
+      </button>
+      {open && <div className="mt-0.5 space-y-px">{children}</div>}
+    </section>
+  );
+}
+
+const SOURCE_ORDER: Exclude<SourceKind, 'native'>[] = ['whatsapp', 'classroom', 'email', 'lms', 'telegram'];
+
+function Sidebar() {
+  const { pathname, hash } = useLocation();
+  const progress = useApp((s) => s.progress);
+  const current = pathname.match(/^\/classroom\/([^/]+)/)?.[1];
+  const [open, setOpen] = useState<Record<string, boolean>>({});
+  const isOpen = (id: string) => open[id] ?? (id === current || (!current && id === 'daa'));
+
+  const notices = classNotices();
+  const counts = SOURCE_ORDER.map((k) => ({ k, n: notices.filter((m) => m.source.kind === k).length })).filter((x) => x.n);
+
+  return (
+    <aside className="flex h-full w-[272px] shrink-0 flex-col border-r border-rule bg-sunk">
+      <header className="border-b border-rule px-4 pb-3 pt-4">
+        <h2 className="text-[17px] font-semibold leading-tight tracking-[-0.01em]">S5 CSE B</h2>
+        <p className="mt-0.5 text-[12px] text-ink-3">Periyar College · Semester 5</p>
+      </header>
+
+      <div className="flex-1 overflow-y-auto pb-6 pt-3">
+        <div className="space-y-px">
+          <Row to="/classroom" active={pathname === '/classroom'}>
+            <Icon name="hash" size={15} className="shrink-0 opacity-70" />
+            <span className="truncate">class-stream</span>
+            <span className="ml-auto grid h-[18px] min-w-[18px] place-items-center rounded-[5px] bg-copper-ink px-1 font-mono text-[10.5px] text-sheet">
+              {notices.length}
+            </span>
+          </Row>
+        </div>
+
+        <Group title="Subjects">
+          {subjects().map((s) => {
+            const mods = modulesOf(s.id);
+            const expanded = isOpen(s.id);
+            return (
+              <div key={s.id}>
+                <div className="group/subj relative">
+                  <Row to={`/classroom/${s.id}`} active={current === s.id && !hash}>
+                    <span className="w-9 shrink-0 font-mono text-[11.5px] font-medium">{s.code}</span>
+                    <span className="mr-6 truncate">{s.name}</span>
+                  </Row>
+                  <button
+                    onClick={() => setOpen({ ...open, [s.id]: !expanded })}
+                    aria-expanded={expanded}
+                    aria-label={`${expanded ? 'Hide' : 'Show'} ${s.code} modules`}
+                    className="absolute right-3 top-1/2 grid h-6 w-6 -translate-y-1/2 place-items-center rounded text-ink-3 hover:bg-sheet hover:text-ink"
+                  >
+                    <Icon name="down" size={13} className={clsx('transition-transform duration-150', !expanded && '-rotate-90')} />
+                  </button>
+                </div>
+                {expanded && (
+                  <div className="relative space-y-px pb-1">
+                    <span aria-hidden="true" className="absolute bottom-2 left-[22px] top-0 w-px bg-rule" />
+                    {mods.map((m) => (
+                      <Row key={m.id} depth={1} to={`/classroom/${s.id}#${m.id}`} active={current === s.id && hash === `#${m.id}`}>
+                        <Tick state={progress[m.id]?.state ?? 'untouched'} size="sm" />
+                        <span className="w-6 shrink-0 font-mono text-[11px]">{m.code}</span>
+                        <span className="truncate">{m.name}</span>
+                      </Row>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </Group>
+
+        {counts.length > 0 && (
+          <Group title="Brought in from">
+            {counts.map(({ k, n }) => (
+              <Row key={k} to="/classroom" active={false}>
+                <SourceTag kind={k} className="w-9 justify-center" />
+                <span className="truncate">{SOURCE[k].name}</span>
+                <span className="ml-auto font-mono text-[11px] text-ink-3">{n}</span>
+              </Row>
+            ))}
+          </Group>
+        )}
+      </div>
+
+      <NavLink
+        to="/me"
+        className={clsx(
+          'hidden items-center gap-2.5 border-t border-rule px-4 py-2.5 transition-colors',
+          'hover:bg-paper',
+        )}
+      >
+        <Avatar id={ME} size={30} />
+        <span className="min-w-0 leading-tight">
+          <span className="block truncate text-[13px] font-semibold">Aditi Nair</span>
+          <span className="block text-[11.5px] text-ink-3">Your notebook</span>
+        </span>
+      </NavLink>
+    </aside>
+  );
+}
+
+/** Home's sidebar, like a chat app's home: where to go, then your circle with what each person is on. */
+function HomeSidebar() {
+  const { pathname } = useLocation();
+  const order = { studying: 0, online: 1, away: 2, offline: 3 } as const;
+  const people = [...circle].sort((a, b) => order[presence[a.id]?.state ?? 'offline'] - order[presence[b.id]?.state ?? 'offline']);
+  const rings = [
+    { id: 'class', title: 'Your class' },
+    { id: 'beyond', title: 'Beyond your college' },
+    { id: 'teacher', title: 'Teachers' },
+  ] as const;
+  return (
+    <aside className="flex h-full w-[272px] shrink-0 flex-col border-r border-rule bg-sunk">
+      <header className="border-b border-rule px-4 pb-3 pt-4">
+        <h2 className="text-[17px] font-semibold leading-tight tracking-[-0.01em]">Home</h2>
+        <p className="mt-0.5 text-[12px] text-ink-3">Your plan and your circle</p>
+      </header>
+      <div className="flex-1 overflow-y-auto pb-6 pt-3">
+        <div className="space-y-px">
+          <Row to="/today" active={pathname.startsWith('/today')}>
+            <Icon name="home" size={16} className="shrink-0 opacity-70" />
+            <span>Home</span>
+          </Row>
+        </div>
+        {rings.map((r) => (
+          <Group key={r.id} title={r.title}>
+            {people
+              .filter((c) => c.ring === r.id)
+              .map((c) => {
+                const p = presence[c.id];
+                const line =
+                  !p ? '' : p.state === 'studying'
+                    ? `${subjectOf(p.nodeId)?.code} ${nodesById.get(p.nodeId)?.code} · ${p.minutes} min`
+                    : p.state === 'offline' ? `seen ${ago(p.seen)}` : p.note;
+                return (
+                  <div
+                    key={c.id}
+                    title={c.why}
+                    className="mx-2 flex items-center gap-2.5 rounded-ctl px-2 py-1.5 hover:bg-paper"
+                  >
+                    <span className="relative">
+                      <Avatar id={c.id} size={32} />
+                      <Dot state={p?.state ?? 'offline'} />
+                    </span>
+                    <span className="min-w-0 leading-tight">
+                      <span className="block truncate text-[13.5px] font-medium">{peopleById.get(c.id)?.name}</span>
+                      <span className={clsx('block truncate text-[12px]', p?.state === 'studying' ? 'text-verdigris-ink' : 'text-ink-3')}>{line}</span>
+                    </span>
+                  </div>
+                );
+              })}
+          </Group>
+        ))}
+      </div>
+    </aside>
+  );
+}
+
+/** Me's sidebar: the notebook's sections. Only the student sees any of it. */
+function MeSidebar() {
+  const { hash } = useLocation();
+  const items: { id: string; label: string; icon: IconName }[] = [
+    { id: 'noted', label: 'What the guide noted', icon: 'me' },
+    { id: 'next', label: 'Next note and tone', icon: 'ask' },
+    { id: 'marks', label: 'Marks', icon: 'file' },
+    { id: 'week', label: 'This week and your data', icon: 'library' },
+  ];
+  return (
+    <aside className="flex h-full w-[272px] shrink-0 flex-col border-r border-rule bg-sunk">
+      <header className="border-b border-rule px-4 pb-3 pt-4">
+        <h2 className="text-[17px] font-semibold leading-tight tracking-[-0.01em]">Your notebook</h2>
+        <p className="mt-0.5 text-[12px] text-ink-3">Only you can see this</p>
+      </header>
+      <div className="flex-1 space-y-px overflow-y-auto pb-6 pt-3">
+        {items.map((it, i) => (
+          <Row key={it.id} to={`/me#${it.id}`} active={hash ? hash === `#${it.id}` : i === 0}>
+            <Icon name={it.icon} size={16} className="shrink-0 opacity-70" />
+            <span className="truncate">{it.label}</span>
+          </Row>
+        ))}
+        <div className="mx-4 mt-5 rounded-[16px] border border-rule bg-paper p-3.5 text-[12.5px] leading-snug text-ink-2">
+          <Icon name="lock" size={14} className="mb-1.5 text-verdigris" />
+          No parent, teacher or college can open this. Download it or delete any line, any time.
+        </div>
+      </div>
+    </aside>
+  );
+}
+
+
+export function Shell() {
+  const { pathname } = useLocation();
+  const sheet = useApp((s) => s.sheet);
+
+  return (
+    <div className="flex h-full bg-paper">
+      <div className="hidden h-full lg:flex">
+        <Rail />
+        {pathname.startsWith('/today') ? <HomeSidebar /> : pathname.startsWith('/me') ? <MeSidebar /> : pathname.startsWith('/notes') ? <NotesSidebar /> : <Sidebar />}
+      </div>
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <main className="min-h-0 flex-1 overflow-y-auto" id="main">
+          <Outlet />
+        </main>
+
+        {/* Phone tabs */}
+        <nav
+          aria-label="Main"
+          className="grid shrink-0 grid-cols-4 border-t border-rule bg-sheet pb-[env(safe-area-inset-bottom)] lg:hidden"
+        >
+          {TABS.map((t) => {
+            const active = pathname.startsWith(t.to);
+            return (
+              <NavLink
+                key={t.to}
+                to={t.to}
+                className={clsx(
+                  'flex h-[58px] flex-col items-center justify-center gap-0.5 text-[11.5px] font-semibold',
+                  active ? 'text-verdigris-ink' : 'text-ink-3',
+                )}
+              >
+                <span className={clsx('grid h-7 w-14 place-items-center rounded-full transition-colors', active && 'bg-verdigris-soft')}>
+                  <Icon name={t.icon} size={19} />
+                </span>
+                {t.label}
+              </NavLink>
+            );
+          })}
+        </nav>
+      </div>
+
+      {sheet && <SheetHost />}
+    </div>
+  );
+}

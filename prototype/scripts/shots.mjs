@@ -1,0 +1,72 @@
+// Screenshots at phone (390) and laptop (1440) widths. Needs the dev server on :5190.
+// Usage: npm run shots   (writes to ./shots, which is gitignored)
+import { chromium } from 'playwright-core';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+
+const BASE = process.env.BASE_URL ?? 'http://localhost:5190';
+const exe =
+  process.env.CHROME_PATH ??
+  join(process.env.LOCALAPPDATA ?? '', 'ms-playwright', 'chromium-1248', 'chrome-win64', 'chrome.exe');
+
+const views = [
+  { name: 'laptop', width: 1440, height: 900 },
+  { name: 'phone', width: 390, height: 844 },
+];
+
+// `click` is a selector; `text` clicks the first button with exactly that text. `full` = full-page shot.
+const pages = [
+  { name: 'today', path: '/today', full: true },
+  { name: 'classroom', path: '/classroom', full: true },
+  { name: 'subject', path: '/classroom/daa' },
+  { name: 'margin-sheet', path: '/classroom/daa#daa-m3', phoneOnly: true, click: '[aria-label^="Open the margin"]' },
+  { name: 'kept', path: '/classroom/daa#daa-m3', laptopOnly: true, click: 'aside button.rounded-card' },
+  { name: 'ask', path: '/classroom/daa#daa-m3', click: '#daa-m3 button:text-is("Ask")' },
+  { name: 'ask-match', path: '/classroom/daa#daa-m3', click: '#daa-m3 button:text-is("Ask")', fill: ['#ask-q', 'Why does Dijkstra give wrong answers with negative edges?'] },
+  { name: 'practice', path: '/practice/daa-m3' },
+  { name: 'me', path: '/me', full: true },
+  { name: 'notes', path: '/notes', full: true },
+  { name: 'notes-topic', path: '/notes?node=daa-m3&topic=Dijkstra', laptopOnly: true },
+  { name: 'viewer', path: '/notes/r-daa-greedy?page=5' },
+];
+
+mkdirSync('shots', { recursive: true });
+const browser = await chromium.launch({ executablePath: exe });
+for (const v of views) {
+  const ctx = await browser.newContext({ viewport: { width: v.width, height: v.height }, deviceScaleFactor: 1 });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text().slice(0, 200)));
+  for (const p of pages) {
+    errors.length = 0;
+    if (p.phoneOnly && v.name !== 'phone') continue;
+    if (p.laptopOnly && v.name !== 'laptop') continue;
+    await page.goto('about:blank');
+    await page.goto(BASE + p.path, { waitUntil: 'networkidle' });
+    await page.evaluate(() => document.fonts.ready);
+    await page.waitForTimeout(150);
+    if (p.click) await page.locator(p.click).first().click();
+    if (p.text) await page.getByRole('button', { name: p.text, exact: true }).first().click();
+    if (p.fill) await page.locator(p.fill[0]).first().fill(p.fill[1]);
+    await page.waitForTimeout(350);
+    // Headless rendering can pin CSS animations at t=0; finish them so the shot shows the end state.
+    await page.evaluate(() => document.getAnimations().forEach((a) => a.finish()));
+    const file = join('shots', `${p.name}-${v.name}.png`);
+    if (p.full) {
+      // The app scrolls inside <main>, so grow the viewport to its content for a full shot.
+      const h = await page.evaluate(() => {
+        const m = document.getElementById('main');
+        return m ? m.scrollHeight + (window.innerHeight - m.clientHeight) : document.body.scrollHeight;
+      });
+      await page.setViewportSize({ width: v.width, height: Math.max(v.height, h) });
+      await page.waitForTimeout(100);
+      await page.screenshot({ path: file });
+      await page.setViewportSize({ width: v.width, height: v.height });
+    } else await page.screenshot({ path: file });
+    console.log('shot', file, errors.length ? `\n  ERRORS: ${errors.join('\n  ')}` : '');
+    if (errors.length) process.exitCode = 1;
+  }
+  await ctx.close();
+}
+await browser.close();
